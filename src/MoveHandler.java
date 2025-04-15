@@ -7,90 +7,103 @@ public class MoveHandler {
      */
     GameLogic logic;
     Map<List<Integer>, int[][]> kMoves = new HashMap<>(); // Must be List<Integer> for hashmap keying
+
     public MoveHandler(GameLogic logic) {
         this.logic = logic;
-        generateKnightMoves(new int[]{0, 1}); generateKnightMoves(new int[]{0, 6});
-        generateKnightMoves(new int[]{7, 1}); generateKnightMoves(new int[]{7, 6});
+        generateKnightMoves(new int[]{0, 1});
+        generateKnightMoves(new int[]{0, 6});
+        generateKnightMoves(new int[]{7, 1});
+        generateKnightMoves(new int[]{7, 6});
+    }
+
+    public boolean attemptMove(int intStart, int intEnd, int pieceBitboard, boolean isWhite) {
+        int[] arrStart = intToArray(intStart);
+        int[] arrEnd = intToArray(intEnd);
+
+        if (isLegalMove(arrStart, arrEnd, pieceBitboard)) {
+            if (!inCheckMove(intStart, intEnd, isWhite)) {
+                System.out.println("[DEBUG] Illegal move, puts current player into check");
+                return false;
+            }
+
+            StringBuilder message = new StringBuilder();
+            message.append("[MOVE] Successfully moved " + GameLogic.getChessString(intStart)
+                    + " to " + GameLogic.getChessString(intEnd));
+            if (takeMove(arrEnd, isWhite)) {
+                int takeIndex = logic.getBitboardIndex(intEnd);
+                logic.setBitboard(takeIndex, intEnd, false, isWhite);
+                message.append(", take move");
+            }
+            movePiece(new int[][]{{intStart / 8, intStart % 8}, {intEnd / 8, intEnd % 8}}, isWhite); // Move to unoccupied square
+            if (isWhite) { logic.whiteCheck = false; } else { logic.blackCheck = false; }
+            System.out.println(message);
+
+            StringBuilder threatenedMessage = new StringBuilder();
+            threatenedMessage.append("[DEBUG] " + (isWhite ? "White" : "Black") + " threatening squares: ");
+            for (int i : GameLogic.getSetBitIndices(threatenedSquares(isWhite))) {
+                threatenedMessage.append(GameLogic.getChessString(i)).append(", ");
+            }
+            System.out.println(threatenedMessage);
+
+            boolean opponentCheck = inCheck(!isWhite);
+            if (opponentCheck && isWhite) {
+                logic.blackCheck = true;
+                System.out.println("[DEBUG] Black now in check");
+            }
+            else if (opponentCheck) {
+                logic.whiteCheck = true;
+                System.out.println("[DEBUG] White now in check");
+            }
+
+            System.out.println(logic.displayBoardColors());
+            return true;
+        }
+        return false;
     }
 
     public boolean isLegalMove(int[] start, int[] end, int pieceBitboard) {
-        boolean legal = false;
         boolean isWhite = pieceBitboard < 6; // True if white, false if black
-        int vDist = moveDistance(start,end,1);
-        int hDist = moveDistance(start,end,0);
+        int endPosition = listToInt(Arrays.asList(end[0], end[1]));
+
+        if (end[0] < 0 || end[0] > 7 || end[1] < 0 || end[1] > 7) {
+            return false;
+        }
 
         if (!squareFree(end) && !takeMove(end, isWhite)) {
-            legal = false; // If square occupied by current player's piece, can't move
+            return false;
         }
 
-        switch (pieceBitboard) {
-            case 0, 6: // Pawn logic
-                int direction = (isWhite) ? 1 : -1;
-                boolean firstRank = (start[0] == 1 && pieceBitboard == 0) || (start[0] == 6 && pieceBitboard == 6);
-                legal = false;
+        long possibleMoves = generatePieceMoves(1L << (start[0]*8+start[1]), pieceBitboard);
 
-                if (vDist == 2 * direction && firstRank && !takeMove(end, isWhite)) {
-                    legal = true; // Two squares on first square
-                    break;
-                }
-                if (vDist != direction) {
-                    System.out.println("[INVALID MOVE] More than one square: " + vDist);
-                    legal = false; // If not first move, anything more than 1 square forward not allowed
-                    break;
-                }
-                if (takeMove(end, isWhite)) {
-                    legal = true;
-                }
-                break;
+        // Check if the end position is a legal move
+        return (possibleMoves & (1L << endPosition)) != 0;
+    }
 
-            case 1, 7: // Knight logic
-                int absVDist = Math.abs(vDist);
-                int absHDist = Math.abs(hDist);
-                if ((absVDist == 1 && absHDist == 2) || (absVDist == 2 && absHDist == 1)) {
-                    legal = true;
-                }
-                break;
 
-            case 2, 8: // Bishop logic
-                if (Math.abs(vDist) != Math.abs(hDist)) { legal = false; break; }
-                if (checkObstructions(start, end) && (squareFree(end) || takeMove(end, isWhite))) {
-                    legal = true;
-                }
-                break;
+    public void movePiece(int[][] move, boolean isWhite) {
+        int index = logic.getBitboardIndexArr(move[0]);
+        int startPosition = move[0][0] * 8 + move[0][1];
+        int endPosition = move[1][0] * 8 + move[1][1];
 
-            case 3, 9: // Rook logic
-                legal = true;
-                break;
-
-            case 4, 10: // Queen logic
-                legal = true;
-                break;
-
-            case 5, 11: // King logic
-                if ((Math.abs(moveDistance(start, end, 0)) == 1 || Math.abs(moveDistance(start, end, 0)) == 1)
-                        && (Math.abs(moveDistance(start, end, 1)) == 1 || Math.abs(moveDistance(start, end, 1)) == 0)) {
-                    legal = true;
-                }
-                break;
-        }
-        return legal;
+        logic.setBitboard(index, startPosition, false, isWhite);
+        logic.setBitboard(index, endPosition, true, isWhite);
+        logic.moveNum++;
     }
 
     public long generatePieceMoves(long position, int pieceBoard) { // Passing in position of single piece
-        System.out.println("[GENERATION] Generating moves for " + GameLogic.getChessString(GameLogic.getSetBitIndices(position).getFirst()));
+        // System.out.println("[GENERATION] Generating moves for " + GameLogic.getChessString(GameLogic.getSetBitIndices(position).getFirst()));
 
         List<Integer> listPosition = longToList(position);
         List<int[]> directions = new ArrayList<>();
         boolean whitePiece = pieceBoard < 6; // True if white, false if black
         long moves = 0L;
-        int pregen = GameLogic.getSetBitIndices(position).size();
 
         switch (pieceBoard) { // Determine which bitboard, and thus, what moves can be made
             // Pawns
             case 0, 6:
                 int pawnDir = whitePiece ? 1 : -1; // Direction pawn moves
 
-                if (listPosition.get(0) == 1) { // Check if pawn is on original square
+                if ((listPosition.get(0) == 1 && whitePiece) || (listPosition.get(0) == 6 && !whitePiece)) { // Check if pawn is on original square
                     directions.add(new int[]{pawnDir, 0});
                     directions.add(new int[]{2 * pawnDir, 0});
                 } else { // Not on original square
@@ -123,11 +136,10 @@ public class MoveHandler {
                 if (!kMoves.containsKey(listPosition)) { // Check if position already defined in hashmap
                     generateKnightMoves(new int[]{listPosition.get(0), listPosition.get(1)});
                 }
+                int[][] knightPositions = kMoves.get(listPosition);
 
-                int[][] positions = kMoves.get(listPosition);
-
-                for (int[] pos : positions) {
-                    if (squareFree(pos) | (squareFree(pos) & takeMove(pos, whitePiece))) {
+                for (int[] pos : knightPositions) {
+                    if (squareFree(pos) | takeMove(pos, whitePiece)) {
                         moves = GameLogic.setBit(moves, listToInt(Arrays.asList(pos[0], pos[1])), true);
                     }
                 }
@@ -146,11 +158,45 @@ public class MoveHandler {
                 moves = generateOrthogonal(moves, listPosition, whitePiece);
                 moves = generateDiagonal(moves, listPosition, whitePiece);
                 break;
+            case 5, 11:
+                // King
+                int[][] kingPositions = new int[][]{{1,1}, {1,0},{1,-1},{0,1},{0,-1},{-1,1},{-1,0},{-1,-1}};
+
+                for (int[] pos : kingPositions) {
+                    int[] testMove = new int[]{listPosition.get(0) + pos[0], listPosition.get(1) + pos[1]};
+
+                    // Ensure the move is within the board boundaries
+                    if (testMove[0] < 0 || testMove[0] > 7 || testMove[1] < 0 || testMove[1] > 7) {
+                        continue;
+                    }
+
+                    // Check if the square is free or can be taken
+                    if (squareFree(testMove) || takeMove(testMove, whitePiece)) {
+                        moves = GameLogic.setBit(moves, listToInt(Arrays.asList(testMove[0], testMove[1])), true);
+                    }
+                }
+                break;
             default:
                 break;
         }
         int postgen = GameLogic.getSetBitIndices(moves).size();
-        System.out.println("[DEBUG] " + postgen + " moves found");
+        System.out.println("[DEBUG] " + postgen + " moves found for "
+                + GameLogic.getChessString(listPosition.get(0)*8 + listPosition.get(1)));
+        return moves;
+    }
+
+    public HashMap<Long, Long> generatePlayerMoves(boolean isWhite) {
+        int numMoves = 0;
+        HashMap<Long, Long> moves = new HashMap<>(); // Pawn, Knight, Bishop, Rook, Queen, King
+
+        ArrayList<Integer> pieces = GameLogic.getSetBitIndices(isWhite ? logic.getWPieces() : logic.getBPieces());
+        for (int piece : pieces) {
+            long pieceMoves = generatePieceMoves(1L << piece, logic.getBitboardIndex(piece));
+            moves.put(1l << piece, pieceMoves);
+            numMoves += GameLogic.getSetBitIndices(pieceMoves).size();
+        }
+        System.out.println("[GENERATION] " + numMoves + " moves found for " + (isWhite ? "white" : "black"));
+
         return moves;
     }
 
@@ -170,6 +216,10 @@ public class MoveHandler {
         rowCol[0] = value / 8;  // Row
         rowCol[1] = value % 8;  // Column
         return rowCol;
+    }
+
+    public static int[][] intToMove(int start, int end) {
+        return new int[][]{{start / 8, start % 8}, {end / 8, end % 8}};
     }
 
     public List<Integer> longToList(long value) {
@@ -336,11 +386,42 @@ public class MoveHandler {
     }
 
     public boolean inCheck(boolean isWhite) {
-        long overlap = isWhite ? logic.getBitboard(5) & threatenedSquares(!isWhite) : logic.getBitboard(11) & threatenedSquares(isWhite);
+        long overlap = isWhite ? logic.getBitboard(5) & threatenedSquares(false) : logic.getBitboard(11) & threatenedSquares(true);
         if (overlap == 0) {
             return false;
         }
         return (overlap & (overlap - 1)) == 0;
+    }
+
+    public boolean inCheckMove(int intStart, int intEnd, boolean isWhite) {
+        // Assumes current player is attempting to make a move while in check
+        // isWhite true means white is in check, false means black is in check
+        int index = logic.getBitboardIndex(intStart);
+        int takeBitboard = -1;
+        boolean attemptTake = ((isWhite && logic.whiteCheck) || (!isWhite && logic.blackCheck)
+                && takeMove(new int[]{intEnd/8, intEnd%8}, isWhite));
+
+        // Change bitboards and then check if still in check
+        if (attemptTake) {
+            // If we're trying to get out of check by taking, save position so we can undo
+            System.out.println("[DEBUG] Attempting take to get out of check");
+            takeBitboard = logic.getBitboardIndex(intEnd);
+            if (takeBitboard != -1) { logic.setBitboard(takeBitboard, intEnd, false, !isWhite); }
+        }
+        logic.setBitboard(index, intStart, false, isWhite);
+        logic.setBitboard(index, intEnd, true, isWhite);
+        long overlap = isWhite ? logic.getBitboard(5) & threatenedSquares(false)
+                : logic.getBitboard(11) & threatenedSquares(true);
+
+        // Undo the tested move
+        logic.setBitboard(index, intStart, true, isWhite);
+        logic.setBitboard(index, intEnd, false, isWhite);
+        if (takeBitboard >= 0 && takeBitboard < 12) {
+            logic.setBitboard(takeBitboard, intEnd, true, !isWhite);
+        }
+        if (attemptTake) { System.out.println((overlap == 0) ? "[DEBUG] Take succeeded, no longer in check"
+                : "[DEBUG] Take failed, still in check"); }
+        return overlap == 0; // Returns true if move gets player out of check, false otherwise
     }
 }
 

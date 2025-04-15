@@ -1,38 +1,33 @@
 import java.util.*;
 
+// TODO: Work on minimax function
 public class Main {
     public static GameLogic logic = new GameLogic();
     public static void main(String[] args) {
         boolean runGUI = false;
-        boolean computerPlayer = true;
         boolean textInput = !runGUI;
 
-        Bot_v1 player = new Bot_v1(logic);
+        if (runGUI) {
+            ChessGUI window = new ChessGUI(1280, 720);
+            window.setUpGUI(logic);
+        }
+
+        Bot_v2 whiteBot = new Bot_v2(logic, true);
+        Bot_v1 blackBot = new Bot_v1(logic, false);
+        logic.setPlayers(whiteBot, "user");
+        logic.checkBotMove();
 
         while (textInput) {
             Scanner scanner = new Scanner(System.in);
             boolean whiteTurn = logic.moveNum % 2 == 0;
-            if (computerPlayer & !whiteTurn) {
-                logic.movePiece(player.calculateMove(logic));
-                System.out.println(logic.displayBoardColors());
-            } else {
+            if (!logic.checkBotMove()) {
                 String input = scanner.nextLine();
                 if (Objects.equals(input, "-1")) {
                     textInput = false;
-                } else if (Objects.equals(input, "0")) {
-                    computerPlayer = true;
-                    System.out.println(logic.displayBoardColors());
                 } else {
-                    if (logic.parseInput(input)) {
-                        System.out.println(logic.displayBoardColors());
-                    }
+                    logic.parseInput(input);
                 }
             }
         }
-
-        /*if (runGUI) {
-            ChessGUI window = new ChessGUI(1280, 720);
-            window.setUpGUI();
-        }*/
     }
 }
