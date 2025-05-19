@@ -8,7 +8,7 @@ public class MoveHandler {
     GameLogic logic;
     Map<List<Integer>, int[][]> kMoves = new HashMap<>(); // Must be List<Integer> for hashmap keying
 
-    public MoveHandler(GameLogic logic) {
+    public MoveHandler(GameLogic logic) {/*
         this.logic = logic;
         generateKnightMoves(new int[]{0, 1});
         generateKnightMoves(new int[]{0, 6});
@@ -85,105 +85,15 @@ public class MoveHandler {
         int startPosition = move[0][0] * 8 + move[0][1];
         int endPosition = move[1][0] * 8 + move[1][1];
 
+        if (!squareFree(move[1]) && logic.getColor(endPosition) == !isWhite) {
+            logic.setBitboard(logic.getBitboardIndex(endPosition), endPosition, false, !isWhite);
+        }
         logic.setBitboard(index, startPosition, false, isWhite);
         logic.setBitboard(index, endPosition, true, isWhite);
         logic.moveNum++;
     }
 
-    public long generatePieceMoves(long position, int pieceBoard) { // Passing in position of single piece
-        // System.out.println("[GENERATION] Generating moves for " + GameLogic.getChessString(GameLogic.getSetBitIndices(position).getFirst()));
 
-        List<Integer> listPosition = longToList(position);
-        List<int[]> directions = new ArrayList<>();
-        boolean whitePiece = pieceBoard < 6; // True if white, false if black
-        long moves = 0L;
-
-        switch (pieceBoard) { // Determine which bitboard, and thus, what moves can be made
-            // Pawns
-            case 0, 6:
-                int pawnDir = whitePiece ? 1 : -1; // Direction pawn moves
-
-                if ((listPosition.get(0) == 1 && whitePiece) || (listPosition.get(0) == 6 && !whitePiece)) { // Check if pawn is on original square
-                    directions.add(new int[]{pawnDir, 0});
-                    directions.add(new int[]{2 * pawnDir, 0});
-                } else { // Not on original square
-                    directions.add(new int[]{pawnDir, 0});
-                }
-
-                // Pawn moving forward
-                for (int[] dir : directions) {
-                    int[] testMove = {(listPosition.get(0) + dir[0]),
-                                      (listPosition.get(1) + dir[1])};
-                    if (squareFree(testMove) && !takeMove(testMove, pawnDir > 0)) {  // Square unoccupied and not a take
-                        moves = GameLogic.setBit(moves, listToInt(Arrays.asList(testMove[0], testMove[1])), true);
-                    }
-                }
-
-                // Pawn taking diagonally
-                directions = Arrays.asList(new int[]{pawnDir, -1}, new int[]{pawnDir, 1});
-                for (int[] dir : directions) {
-                    int[] testMove = {(listPosition.get(0) + dir[0]),
-                                      (listPosition.get(1) + dir[1])};
-                    if (!squareFree(testMove) & takeMove(testMove, pawnDir > 0)) { // Square occupied by other player's piece
-                        moves = GameLogic.setBit(moves, listToInt(Arrays.asList(testMove[0], testMove[1])), true);
-                    }
-                }
-
-                // TODO: Implement en passant
-                break;
-            case 1, 7:
-                // Knight
-                if (!kMoves.containsKey(listPosition)) { // Check if position already defined in hashmap
-                    generateKnightMoves(new int[]{listPosition.get(0), listPosition.get(1)});
-                }
-                int[][] knightPositions = kMoves.get(listPosition);
-
-                for (int[] pos : knightPositions) {
-                    if (squareFree(pos) | takeMove(pos, whitePiece)) {
-                        moves = GameLogic.setBit(moves, listToInt(Arrays.asList(pos[0], pos[1])), true);
-                    }
-                }
-
-                break;
-            case 2, 8:
-                // Bishop
-                moves = generateDiagonal(moves, listPosition, whitePiece);
-                break;
-            case 3, 9:
-                // Rook
-                moves = generateOrthogonal(moves, listPosition, whitePiece);
-                break;
-            case 4, 10:
-                // Queen
-                moves = generateOrthogonal(moves, listPosition, whitePiece);
-                moves = generateDiagonal(moves, listPosition, whitePiece);
-                break;
-            case 5, 11:
-                // King
-                int[][] kingPositions = new int[][]{{1,1}, {1,0},{1,-1},{0,1},{0,-1},{-1,1},{-1,0},{-1,-1}};
-
-                for (int[] pos : kingPositions) {
-                    int[] testMove = new int[]{listPosition.get(0) + pos[0], listPosition.get(1) + pos[1]};
-
-                    // Ensure the move is within the board boundaries
-                    if (testMove[0] < 0 || testMove[0] > 7 || testMove[1] < 0 || testMove[1] > 7) {
-                        continue;
-                    }
-
-                    // Check if the square is free or can be taken
-                    if (squareFree(testMove) || takeMove(testMove, whitePiece)) {
-                        moves = GameLogic.setBit(moves, listToInt(Arrays.asList(testMove[0], testMove[1])), true);
-                    }
-                }
-                break;
-            default:
-                break;
-        }
-        int postgen = GameLogic.getSetBitIndices(moves).size();
-        System.out.println("[DEBUG] " + postgen + " moves found for "
-                + GameLogic.getChessString(listPosition.get(0)*8 + listPosition.get(1)));
-        return moves;
-    }
 
     public HashMap<Long, Long> generatePlayerMoves(boolean isWhite) {
         int numMoves = 0;
@@ -192,7 +102,7 @@ public class MoveHandler {
         ArrayList<Integer> pieces = GameLogic.getSetBitIndices(isWhite ? logic.getWPieces() : logic.getBPieces());
         for (int piece : pieces) {
             long pieceMoves = generatePieceMoves(1L << piece, logic.getBitboardIndex(piece));
-            moves.put(1l << piece, pieceMoves);
+            moves.put(1L << piece, pieceMoves);
             numMoves += GameLogic.getSetBitIndices(pieceMoves).size();
         }
         System.out.println("[GENERATION] " + numMoves + " moves found for " + (isWhite ? "white" : "black"));
@@ -267,52 +177,10 @@ public class MoveHandler {
          return true;
     }
 
-    public long generateOrthogonal(long moves, List<Integer> listPosition, boolean whitePiece) {
-        List<int[]> directions = new ArrayList<>();
-        directions.add(new int[]{1, 0});
-        directions.add(new int[]{-1, 0});
-        directions.add(new int[]{0, 1});
-        directions.add(new int[]{0, -1});
 
-        return generateDirection(moves, listPosition, whitePiece, directions);
-    }
-
-    public long generateDiagonal(long moves, List<Integer> listPosition, boolean whitePiece) {
-        List<int[]> directions = new ArrayList<>();
-        directions.add(new int[]{1, 1});
-        directions.add(new int[]{1, -1});
-        directions.add(new int[]{-1, 1});
-        directions.add(new int[]{-1, -1});
-
-        return generateDirection(moves, listPosition, whitePiece, directions);
-    }
-
-    private long generateDirection(long moves, List<Integer> listPosition, boolean whitePiece, List<int[]> directions) {
-        for (int[] dir : directions) {
-            int[] testMove = new int[]{listPosition.get(0) + dir[0], listPosition.get(1) + dir[1]};
-
-            // Starting at piece
-            while ((testMove[0] >= 0 & testMove[0] < 8) && (testMove[1] >= 0 & testMove[1] < 8)) {
-                if (!squareFree(testMove) & !takeMove(testMove, whitePiece)) {
-                    break; // Current position is one of our pieces
-                }
-                if (squareFree(testMove)) {
-                    moves = GameLogic.setBit(moves, listToInt(Arrays.asList(testMove[0], testMove[1])), true);
-                }
-                if (takeMove(testMove, whitePiece)) {
-                    moves = GameLogic.setBit(moves, listToInt(Arrays.asList(testMove[0], testMove[1])), true);
-                    break;
-                }
-
-                testMove[0] += dir[0];
-                testMove[1] += dir[1];
-            }
-        }
-
-        return moves;
-    }
 
     public boolean squareFree(int[] position) {
+        if ((position[0] * 8 + position[1]) > 63 || position[0] * 8 + position[1] < 0) return false;
         return !(GameLogic.getBitAtIndex(logic.getWPieces(), (position[0] * 8 + position[1]))
                 | (GameLogic.getBitAtIndex(logic.getBPieces(), (position[0] * 8 + position[1]))));
     }
@@ -339,30 +207,7 @@ public class MoveHandler {
     }
 
     // Method to calculate the score of the game
-    public int calculateScore() {
-        int score = 0;
 
-        // Calculate the score for white pieces
-        score += Long.bitCount(logic.getBitboard(0)); // White pawns
-        score += Long.bitCount(logic.getBitboard(1)) * 3; // White knights
-        score += Long.bitCount(logic.getBitboard(2)) * 3; // White bishops
-        score += Long.bitCount(logic.getBitboard(3)) * 5; // White rooks
-        score += Long.bitCount(logic.getBitboard(4)) * 9; // White queens
-
-        // Calculate the score for black pieces (negative points)
-        score -= Long.bitCount(logic.getBitboard(6)); // Black pawns
-        score -= Long.bitCount(logic.getBitboard(7)) * 3; // Black knights
-        score -= Long.bitCount(logic.getBitboard(8)) * 3; // Black bishops
-        score -= Long.bitCount(logic.getBitboard(9)) * 5; // Black rooks
-        score -= Long.bitCount(logic.getBitboard(10)) * 9; // Black queens
-
-        if (score > 15) {
-            score = 15;
-        } else if (score < -15) {
-            score = -15;
-        } // Cap score at 15
-        return score;
-    }
 
     public long threatenedSquares(boolean isWhite) {
         long masterBitboard = isWhite ? logic.getWPieces() : logic.getBPieces();
@@ -422,6 +267,7 @@ public class MoveHandler {
         if (attemptTake) { System.out.println((overlap == 0) ? "[DEBUG] Take succeeded, no longer in check"
                 : "[DEBUG] Take failed, still in check"); }
         return overlap == 0; // Returns true if move gets player out of check, false otherwise
+        */
     }
 }
 

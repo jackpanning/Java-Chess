@@ -3,155 +3,199 @@ import java.util.stream.Collectors;
 
 public class GameLogic {
     // Create 64 bit bitboards to use
-    private long WP, WN, WB, WR, WQ, WK; // White pieces, bitboards 0, 1, 2, 3, 4, 5 respectively
-    private long BP, BN, BB, BR, BQ, BK; // Black pieces, bitboards 6, 7, 8, 9, 10, 11 respectively
-    private long WPieces, BPieces;
-    private long[] bitboards = new long[12];
-    public int moveNum;
+    // White pieces are 0-5, black pieces are 6-11, composite white is 12, composite black is 13, composite pieces is 14
+    // Order of bitboards is Pawn, Knight, Bishop, Rook, Queen, King
+    private long[] bitboards = new long[15];
+    public boolean whiteToMove;
+    // TODO: Implement MoveManager LinkedList class
+    private List<Move> moveHistory = new ArrayList<>();
+    public int fullMoves;
+    private int halfMoves;
     boolean whiteCheck;
     boolean blackCheck;
-    boolean[] whiteCastle = new boolean[2];
-    boolean[] blackCastle = new boolean[2];
+    int castlingRights;
     Object whitePlayer;
     Object blackPlayer;
-    public MoveHandler handler = null;
+    Map<Integer, Long> kMoves = new HashMap<>(); // Must be List<Integer> for hashmap keying
+
+    private static final long NOT_A_FILE = 0xFEFEFEFEFEFEFEFEL;
+    private static final long NOT_H_FILE = 0x7F7F7F7F7F7F7F7FL;
+    private static final long NOT_RANK_1 = 0xFFFFFFFFFFFFFF00L;
+    private static final long NOT_RANK_8 = 0x00FFFFFFFFFFFFFFL;
 
     public GameLogic() {
-        this.handler = new MoveHandler(this);
-        loadFEN("6k1/5p2/6p1/8/7p/8/6PP/6K1 b - - 0 0");
-
-        updatePieces(true);
-        updatePieces(false); // Update composite WPieces and BPieces
-        System.out.println(displayBoardColors()); // Initial chessboard
-
-        checkBotMove();
+        loadFEN("r6r/1b2k1bq/8/8/7B/8/8/R3K2R b KQ - 3 2");
     }
 
-    public boolean parseInput(String input) { // Used for text-based game
-        if (input.length() != 5) {
-            System.out.println("[ILLEGAL INPUT] Incorrect length (format: \"a1 a1\")");
+    public boolean inputMove(int move) {
+        int from = move & 63; // 63 = first 6 bits set
+        int to = (move & 4032) >>> 6; // 4032 = first 6 bits unset, next 6 set
+        checkBounds(from); checkBounds(to);
+
+        if ((bitboards[14] & (1L << from)) == 0) {
+            System.out.println("[MOVE HANDLER] Invalid move, \"to\" square unoccupied");
+            System.out.println("[MOVE HANDLER] Invalid move, \"to\" square unoccupied");
+            return false; } // Check if there is piece at "from" position
+        if (((1L << from) & (whiteToMove ? bitboards[12] : bitboards[13])) == 0) {
+            System.out.println("[MOVE HANDLER] Invalid move, cannot move opponent's piece");
+            return false; }
+        long pieceMoves = generatePieceMoves(from, getBitboardIndex(from));
+        if ((pieceMoves & (1L << to)) == 0) { return false; } // Check if move is pseudo legal
+        movePiece(from, to);
+
+        // If a pseudo legal move puts the player into check, it is not actually legal and must be undone
+        boolean currentlyChecked = (whiteToMove ? whiteCheck : blackCheck);
+        if (inCheck(whiteToMove)) {
+            undoLatestMove();
+            if ((whiteToMove & !currentlyChecked) | (!whiteToMove & !currentlyChecked)) setCheck(whiteToMove, false);
+            System.out.println("[CHECK DETECTION] Illegal move, " + (whiteToMove ? "White" : "Black") + " still in check");
             return false;
         }
-
-        // Dictionary for the file (column)
-        HashMap<Character, Integer> fileToIndex = new HashMap<>();
-        fileToIndex.put('a', 0);
-        fileToIndex.put('b', 1);
-        fileToIndex.put('c', 2);
-        fileToIndex.put('d', 3);
-        fileToIndex.put('e', 4);
-        fileToIndex.put('f', 5);
-        fileToIndex.put('g', 6);
-        fileToIndex.put('h', 7);
-        // Dictionary for the rank (row)
-        HashMap<Character, Integer> rankToIndex = new HashMap<>();
-        rankToIndex.put('1', 0);
-        rankToIndex.put('2', 8);
-        rankToIndex.put('3', 16);
-        rankToIndex.put('4', 24);
-        rankToIndex.put('5', 32);
-        rankToIndex.put('6', 40);
-        rankToIndex.put('7', 48);
-        rankToIndex.put('8', 56);
-
-        // Ensure input char are either numeric or alphabetic
-        input = input.replaceAll(" ", ""); // Remove expected space in position 2
-        for (int i = 0; i < input.length(); i++) {
-            if (!Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8, 9).contains(Character.getNumericValue(input.charAt(i))) && !Arrays.asList("a", "b", "c", "d", "e", "f", "g", "h").contains(String.valueOf(input.charAt(i)))) {
-                System.out.println("[ILLEGAL INPUT] Incorrect format");
-                return false;
-            }
-        }
-        String startPosition = String.valueOf(input.charAt(0)) + input.charAt(1);
-        String endPosition = String.valueOf(input.charAt(2)) + input.charAt(3);
-
-        boolean isWhite = moveNum % 2 == 0;
-        int intStart = getChessInt(startPosition, fileToIndex, rankToIndex);
-        int intEnd = getChessInt(endPosition, fileToIndex, rankToIndex);
-
-        if (getColor(intStart) != isWhite) {
-            System.out.println("[ILLEGAL INPUT] Can't move opponent's piece");
-            return false;
-        }
-        if (!handler.attemptMove(intStart, intEnd, getBitboardIndex(intStart), isWhite)) {
-            System.out.println("[ILLEGAL INPUT] Illegal move");
-            return false;
-        }
-        return false;
-    }
-
-    public boolean inputMove(int[][] move) {
-        for (int[] outer : move) {
-            for (int inner : outer) {
-                if (!(inner >= 0) || !(inner < 8)) {
-                    System.out.println("[DEBUG] Move out of bounds");
+        if (inCheck(!whiteToMove)) {
+            System.out.println("[CHECK DETECTION] Opponent (" + (!whiteToMove ? "White" : "Black") + ") now in check");
+            List<Integer> savingMoves = inCheckmate(!whiteToMove); // If opponent in check, determine if checkmate
+            if (savingMoves.isEmpty()) {
+                System.out.println("[CHECK DETECTION] " + (!whiteToMove ? "Black" : "White") + " is now checkmated");
+            } else {
+                StringBuilder message = new StringBuilder();
+                int savingFrom = savingMoves.get(0) & 63; // 63 = first 6 bits set
+                int savingTo = (savingMoves.get(0) & 4032) >>> 6; // 4032 = first 6 bits unset, next 6 set
+                message.append("[CHECK DETECTION] Not in checkmate, saving moves: "
+                        + getPositionString(savingFrom) + "/" + getPositionString(savingTo) + ", ");
+                for (int i = 1;  i < savingMoves.size(); i++) {
+                    savingFrom = savingMoves.get(i) & 63; // 63 = first 6 bits set
+                    savingTo = (savingMoves.get(i) & 4032) >>> 6; // 4032 = first 6 bits unset, next 6 set
+                    message.append(getPositionString(savingFrom) + "/" + getPositionString(savingTo) + ", ");
                 }
+                System.out.println(message);
             }
         }
-        int intStart = move[0][0] * 8 + move[0][1];
-        int intEnd = move[1][0] * 8 + move[1][1];
-        int pieceBitboard = getBitboardIndex(intStart);
-        if (getColor(intStart) != (moveNum % 2 == 0)) {
-            System.out.println("[MOVE] Cannot move out of turn"); return false; }
 
-        // If next player is not user input and current move is white's, calculate move
-        if (handler.attemptMove(intStart, intEnd, pieceBitboard, moveNum % 2 == 0)) {
-            checkBotMove();
-            return true;
+        if (!whiteToMove) { fullMoves++; } // Only increment after black moves
+        whiteToMove = !whiteToMove;
+        System.out.println("[MOVE HANDLER] Successfully moved " + getMoveString(from, to) + " (" + from + "/" + to + ")");
+
+        StringBuilder moveString = new StringBuilder();
+        Move lastMove = moveHistory.get(moveHistory.size() - 1);
+        moveString.append("[MOVE HISTORY] Most recent move:\n");
+        moveString.append("From: " + lastMove._from + "\n");
+        moveString.append("To: " + lastMove._to + "\n");
+        moveString.append("Piece: " + lastMove._piece + "\n");
+        moveString.append("Captured: " + lastMove._captured + "\n");
+        moveString.append("Promotion: " + lastMove._promotion + "\n");
+        moveString.append("En Passant: " + lastMove._isEnPassant + "\n");
+        moveString.append("Castling: " + lastMove._isCastling + "\n");
+        moveString.append("Double Push: " + lastMove._isDoublePush);
+        System.out.println(moveString);
+        System.out.println("White check: " + whiteCheck + "\nBlack check: " + blackCheck + "\n");
+
+        return true;
+    }
+
+    public void movePiece(int from, int to) {
+        int fromBitboard = getBitboardIndex(from);
+        int toBitboard = getBitboardIndex(to); // Max value means no capture
+        int promotion = 0; // Conceivably no reason to promote to knight so 0 = no promotion
+        if ((fromBitboard == 0 && (to / 8 == 7)) || (fromBitboard == 6 && (to / 8 == 0))) {
+            promotion = 3; // Assume queen promotion
+            bitboards[fromBitboard] &= ~(1L << from);
+            fromBitboard = (fromBitboard == 0 ? 4 : 10);
         }
-        return false;
+        boolean enPassant = false;
+        boolean castling = false;
+        boolean doublePush = false;
+
+        if (toBitboard != -1 && (getColor(toBitboard) != (getColor(fromBitboard)))) {
+            bitboards[toBitboard] &= ~(1L << to); // Unset bit at to position if colors are unequal (take move)
+        }
+        bitboards[fromBitboard] &= ~(1L << from);
+        bitboards[fromBitboard] |= (1L << to);
+        updateCompositeBitboards();
+
+        if ((fromBitboard == 0  || (fromBitboard == 6)) && ((Math.abs(from - to) / 8 == 2))) {
+            doublePush = true;
+        }
+        if (toBitboard == -1) toBitboard = 15;
+        Move mostRecent = new Move(from, to, fromBitboard, toBitboard, promotion, enPassant, castling, doublePush);
+        moveHistory.add(mostRecent);
+    }
+
+    public void undoLatestMove() {
+        Move mostRecent = moveHistory.get(moveHistory.size() - 1);
+        moveHistory.remove(moveHistory.size() - 1);
+        bitboards[mostRecent._piece] &= ~(1L << mostRecent._to);
+        bitboards[mostRecent._piece] |= (1L << mostRecent._from);
+        if (mostRecent._captured != 15) {
+            bitboards[mostRecent._captured] |= (1L << mostRecent._to); // Undo capture
+        }
+        updateCompositeBitboards();
+    }
+
+    public boolean getColor(int bitboardIndex) {
+        if (bitboardIndex == -1) { return false; }
+        return ((0 <= bitboardIndex) && (bitboardIndex < 6));
+    }
+
+    public int formatMove(int from, int to) {
+        checkBounds(from); checkBounds(to);
+
+        int move = 0;
+        move = move | from;
+        move = (move | (to << 6));
+
+        return move;
+    }
+
+    public boolean checkBounds(int position) {
+        return !(position > 63 || position < 0);
+    }
+
+    private void setCheck(boolean isWhite, boolean value) {
+        if (isWhite) whiteCheck = value; else blackCheck = value;
     }
 
     public void resetBoard() {
-        for (int i = 0; i < 12; i++) {
-            bitboards[i] = setBitRange(bitboards[i], 0, 63, false);
-        }
-
-        // Set white and black bitboards to all starting position
-        WP = setBitRange(WP, 8, 15, true); // White pawns
-        WR = setBit(WR, 0, true) | setBit(WR, 7, true); // White rooks
-        WN = setBit(WN, 1, true) | setBit(WN, 6, true); // White knights
-        WB = setBit(WB, 2, true) | setBit(WB, 5, true); // White bishops
-        WQ = setBit(WQ, 3, true); // White queen
-        WK = setBit(WK, 4, true); // White king
-
-        BP = setBitRange(BP, 48, 55, true); // Black pawns
-        BR = setBit(BR, 56, true) | setBit(BR, 63, true); // Black rooks
-        BN = setBit(BN, 57, true) | setBit(BN, 62, true); // Black knights
-        BB = setBit(BB, 58, true) | setBit(BB, 61, true); // Black bishops
-        BQ = setBit(BQ, 59, true); // Black queen
-        BK = setBit(BK, 60, true); // Black king
-
-        // Create references to individual bitboards
-        bitboards[0] = WP;
-        bitboards[1] = WN;
-        bitboards[2] = WB;
-        bitboards[3] = WR;
-        bitboards[4] = WQ;
-        bitboards[5] = WK;
-        bitboards[6] = BP;
-        bitboards[7] = BN;
-        bitboards[8] = BB;
-        bitboards[9] = BR;
-        bitboards[10] = BQ;
-        bitboards[11] = BK;
-
-        whiteCastle[0] = true; whiteCastle[1] = true;
-        blackCastle[0] = true; blackCastle[1] = true;
-
-        updatePieces(true);
-        updatePieces(false); // Update composite WPieces and BPieces
-    }
-
-    public void loadFEN(String fen) {
-        // Reset all bitboards
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 15; i++) {
             bitboards[i] = 0L;
         }
 
-        WP = WN = WB = WR = WQ = WK = 0L;
-        BP = BN = BB = BR = BQ = BK = 0L;
-        WPieces = BPieces = 0L;
+        // Set white and black bitboards to all starting position
+        bitboards[0]  = 0x000000000000FF00L; // White pawns
+        bitboards[1]  = 0x0000000000000042L; // White knights
+        bitboards[2]  = 0x0000000000000024L; // White bishops
+        bitboards[3]  = 0x0000000000000081L; // White rooks
+        bitboards[4]  = 0x0000000000000008L; // White queen
+        bitboards[5]  = 0x0000000000000010L; // White king
+
+        bitboards[6]  = 0x00FF000000000000L; // Black pawns
+        bitboards[7]  = 0x4200000000000000L; // Black knights
+        bitboards[8]  = 0x2400000000000000L; // Black bishops
+        bitboards[9]  = 0x8100000000000000L; // Black rooks
+        bitboards[10] = 0x0800000000000000L; // Black queen
+        bitboards[11] = 0x1000000000000000L; // Black king
+        updateCompositeBitboards();
+
+        castlingRights = 0b1111;
+        whiteToMove = true;
+        blackCheck = false;
+        whiteCheck = false;
+        halfMoves = 0; // Number of half-moves since the last pawn move or capture
+        fullMoves = 1; // Total number of full moves (for PGN formatting)
+        List<Integer> moveHistory = new ArrayList<>();
+    }
+
+    private void updateCompositeBitboards() {
+        bitboards[12] = 0; bitboards[13] = 0; bitboards[14] = 0;
+        for (int i = 0; i < 6; i++) { bitboards[12] |= bitboards[i]; } // Combine white pieces
+        for (int i = 6; i < 12; i++) { bitboards[13] |= bitboards[i]; } // Combine black pieces
+        bitboards[14] |= (bitboards[12] | bitboards[13]);
+    }
+
+    public void loadFEN(String fen) {
+        // Clear all bitboards
+        for (int i = 0; i < 15; i++) {
+            bitboards[i] = 0L;
+        }
         whiteCheck = false;
         blackCheck = false;
 
@@ -177,52 +221,246 @@ public class GameLogic {
                 int square = rank * 8 + file;
 
                 switch (c) {
-                    case 'P': WP = setBit(WP, square, true); break;
-                    case 'N': WN = setBit(WN, square, true); break;
-                    case 'B': WB = setBit(WB, square, true); break;
-                    case 'R': WR = setBit(WR, square, true); break;
-                    case 'Q': WQ = setBit(WQ, square, true); break;
-                    case 'K': WK = setBit(WK, square, true); break;
-                    case 'p': BP = setBit(BP, square, true); break;
-                    case 'n': BN = setBit(BN, square, true); break;
-                    case 'b': BB = setBit(BB, square, true); break;
-                    case 'r': BR = setBit(BR, square, true); break;
-                    case 'q': BQ = setBit(BQ, square, true); break;
-                    case 'k': BK = setBit(BK, square, true); break;
+                    case 'P': bitboards[0] |= (1L << square); break;
+                    case 'N': bitboards[1] |= (1L << square); break;
+                    case 'B': bitboards[2] |= (1L << square); break;
+                    case 'R': bitboards[3] |= (1L << square); break;
+                    case 'Q': bitboards[4] |= (1L << square); break;
+                    case 'K': bitboards[5] |= (1L << square); break;
+                    case 'p': bitboards[6] |= (1L << square); break;
+                    case 'n': bitboards[7] |= (1L << square); break;
+                    case 'b': bitboards[8] |= (1L << square); break;
+                    case 'r': bitboards[9] |= (1L << square); break;
+                    case 'q': bitboards[10] |= (1L << square); break;
+                    case 'k': bitboards[11] |= (1L << square); break;
                 }
                 file++;
             }
         }
 
-        // Assign bitboards
-        bitboards[0] = WP;
-        bitboards[1] = WN;
-        bitboards[2] = WB;
-        bitboards[3] = WR;
-        bitboards[4] = WQ;
-        bitboards[5] = WK;
-        bitboards[6] = BP;
-        bitboards[7] = BN;
-        bitboards[8] = BB;
-        bitboards[9] = BR;
-        bitboards[10] = BQ;
-        bitboards[11] = BK;
-
-        updatePieces(true);
-        updatePieces(false);
-
         // Set move number and turn
-        moveNum = (Integer.parseInt(fullmoveStr) - 1) * 2;
+        fullMoves = Integer.parseInt(fullmoveStr);
         if ("b".equals(turn)) {
-            moveNum += 1;
+            whiteToMove = false;
+        }
+        halfMoves = Integer.parseInt(halfmoveStr);
+
+        updateCompositeBitboards();
+        inCheck(true); inCheck(false);
+    }
+
+    public List<Integer> inCheckmate(boolean isWhite) {
+        HashMap<Integer, List<Integer>> moves = generatePlayerMoves(isWhite);
+        List<Integer> savingMoves = new ArrayList<>();
+
+        for (int piece : moves.keySet()) {
+            List<Integer> pieceMoves = moves.get(piece);
+            for (int move : pieceMoves) {
+                movePiece(piece, move);
+                if (!inCheck(isWhite)) { savingMoves.add(formatMove(piece,move)); }
+                undoLatestMove();
+            }
+        }
+        return savingMoves;
+    }
+
+    public boolean inCheck(boolean isWhite) {
+        if ((playerThreatenedSquares(!isWhite) & bitboards[isWhite ? 5 : 11]) != 0) {
+            setCheck(isWhite, true);
+            return true;
+        }
+        setCheck(isWhite, false);
+        return false;
+    }
+
+    public long playerThreatenedSquares(boolean isWhite) {
+        long threatenedSquares = 0L;
+        List<Integer> playerPieces =  getSetBits(bitboards[isWhite ? 12 : 13]);
+        for (int piece : playerPieces) {
+            threatenedSquares |= pieceThreatenedSquares(piece, isWhite);
         }
 
-        // Optional: parse halfmove clock separately if needed
-        // int halfmoveClock = Integer.parseInt(halfmoveStr);
+        return threatenedSquares;
+    }
 
-        // Set whiteCheck and blackCheck based on current king safety
-        whiteCheck = handler.inCheck(true);
-        blackCheck = handler.inCheck(false);
+    public long pieceThreatenedSquares(int position, boolean isWhite) {
+        long threatenedSquares = 0L;
+        int pieceBitboard = getBitboardIndex(position);
+        if (pieceBitboard != 0 && pieceBitboard != 6) {
+            threatenedSquares |= generatePieceMoves(position, pieceBitboard);
+        } else {
+            int pawnDir = isWhite ? 1 : -1; // Direction pawn moves
+            int testMove = position + 7 * pawnDir; // Left take
+
+            if (((1L << testMove) & (isWhite ? NOT_H_FILE : NOT_A_FILE)) != 0) {
+                threatenedSquares |= 1L << testMove;
+            }
+
+            testMove = position + 9 * pawnDir; // Right take
+            if (((1L << testMove) & (isWhite ? NOT_A_FILE : NOT_H_FILE)) != 0) {
+                threatenedSquares |= 1L << testMove;
+            }
+        }
+        return threatenedSquares;
+    }
+
+    public HashMap<Integer, List<Integer>> generatePlayerMoves(boolean isWhite) {
+        HashMap<Integer, List<Integer>> playerMoves = new HashMap<>();
+        for (int piece : getSetBits(bitboards[isWhite ? 12 : 13])) {
+            playerMoves.put(piece, getSetBits(generatePieceMoves(piece, getBitboardIndex(piece))));
+        }
+        return playerMoves;
+    }
+
+    // Generates all pseudo-legal moves at a certain position (checks for all conditions except check)
+    public long generatePieceMoves(int position, int pieceBoard) {
+        // System.out.println("[GENERATION] Generating moves for " + getPositionString(position));
+        boolean whitePiece = pieceBoard < 6;
+        long moves = 0L;
+        long opponentBoard = bitboards[whitePiece ? 13 : 12];
+
+        switch (pieceBoard) {
+            // Pawns
+            case 0, 6: {
+                int pawnDir = whitePiece ? 1 : -1; // Direction pawn moves
+
+                int testMove = position + 8 * pawnDir;
+                if ((bitboards[14] & 1L << testMove) == 0) {
+                    moves |= 1L << testMove;
+
+                    // Check if pawn is on original square, if so, and next square free, can move two squares
+                    if (((position / 8  == 1 ) && whitePiece) || ((position / 8 == 6) && !whitePiece)) {
+                        testMove += 8 * pawnDir;
+                        if ((bitboards[14] & 1L << testMove) == 0) moves |= 1L << testMove;
+                    }
+                }
+
+                testMove = position + 7 * pawnDir; // Left take
+                if (((1L << testMove) & (whitePiece ? NOT_H_FILE : NOT_A_FILE)) != 0 &&
+                        (opponentBoard & (1L << testMove)) != 0) {
+                    moves |= 1L << testMove;
+                }
+
+                testMove = position + 9 * pawnDir; // Right take
+                if (((1L << testMove) & (whitePiece ? NOT_A_FILE : NOT_H_FILE)) != 0 &&
+                        (opponentBoard & (1L << testMove)) != 0) {
+                    moves |= 1L << testMove;
+                }
+
+                // TODO: Implement en passant
+                break; }
+            case 1, 7: {
+                // Knight
+                if (!kMoves.containsKey(position)) { // Check if position already defined in hashmap
+                    generateKnightMoves(position);
+                }
+                long knightPositions = kMoves.get(position);
+
+                moves |= (knightPositions & ~bitboards[14]);
+                moves |= (knightPositions & opponentBoard);
+
+                break; }
+            case 2, 8: {
+                // Bishop
+                moves |= generateDiagonal(position, whitePiece);
+                break; }
+            case 3, 9: {
+                // Rook
+                moves |= generateOrthogonal(position, whitePiece);
+                break; }
+            case 4, 10: {
+                // Queen
+                moves |= generateQueenMoves(position, whitePiece);
+                break; }
+            case 5, 11: {
+                // King
+                moves |= generateKingMoves(position, whitePiece);
+                break; }
+            default:
+                break;
+        }
+        StringBuilder output = new StringBuilder("[DEBUG] ");
+        for (int i : getSetBits(moves)) {
+            output.append(getPositionString(i) + " ");
+        }
+        output.append("found for " + getPositionString(position));
+        // System.out.println(output);
+        return moves;
+    }
+
+    public void generateKnightMoves(int position) {
+        int[] offsets = {-17, -15, -10, -6, 6, 10, 15, 17};
+        long legalMoves = 0L;
+        int rank = position / 8;
+        int file = position % 8;
+
+        for (int offset : offsets) {
+            int testMove = position + offset;
+            if (!checkBounds(testMove)) continue;
+
+            int rankDiff = Math.abs((testMove / 8) - rank);
+            int fileDiff = Math.abs((testMove % 8) - file);
+
+            if ((rankDiff == 2 && fileDiff == 1) || (rankDiff == 1 && fileDiff == 2)) {
+                legalMoves |= 1L << testMove;
+            }
+        }
+
+        kMoves.put(position, legalMoves);
+    }
+
+    public long generateKingMoves(int position, boolean whitePiece) {
+        return generateDirection(position, whitePiece, new int[]{8, -8, 1, -1}, 1)
+                | generateDirection(position, whitePiece, new int[]{7, -7, 9, -9}, 1);
+    }
+
+    public long generateQueenMoves(int position, boolean whitePiece) {
+        return generateDirection(position, whitePiece, new int[]{8, -8, 1, -1}, 8)
+                | generateDirection(position, whitePiece, new int[]{7, -7, 9, -9}, 8);
+    }
+
+    public long generateOrthogonal(int position, boolean whitePiece) {
+        return generateDirection(position, whitePiece, new int[]{8, -8, 1, -1}, 8);
+    }
+
+    public long generateDiagonal(int position, boolean whitePiece) {
+        return generateDirection(position, whitePiece, new int[]{7, -7, 9, -9}, 8);
+    }
+
+    private long generateDirection(int position, boolean whitePiece, int[] directions, int distance) {
+        long legalMoves = 0L;
+        int testMove = position;
+        int rank = position / 8;
+        int file = position % 8;
+        long ownBoard = bitboards[whitePiece ? 12 : 13];
+        long opponentBoard = bitboards[whitePiece ? 13 : 12];
+
+        for (int dir : directions) {
+            testMove = position;
+            // Starting at piece
+            for (int i = 0; i < distance; i++) {
+                rank = testMove / 8;
+                file = testMove % 8;
+                testMove += dir;
+                if (!checkBounds(testMove)) { break; }
+                int rankDiff = Math.abs((testMove / 8) - rank);
+                int fileDiff = Math.abs((testMove % 8) - file);
+
+                if (rankDiff >= 2 || fileDiff >= 2) {
+                    break;
+                }
+                if ((ownBoard & (1L << testMove)) != 0) {
+                    break;
+                }
+                if ((opponentBoard & (1L << testMove)) != 0) {
+                    legalMoves |= 1L << testMove; break;
+                }
+
+                legalMoves |= 1L << testMove;
+            }
+        }
+
+        return legalMoves;
     }
 
     public String generateFEN() {
@@ -267,15 +505,12 @@ public class GameLogic {
         }
 
         // Active color
-        String activeColor = (moveNum % 2 == 0) ? "w" : "b";
+        String activeColor = whiteToMove ? "w" : "b";
 
         // Placeholder castling rights and en passant (can be customized later)
         StringBuilder castling = new StringBuilder();
-        boolean[] castleArray = new boolean[4];
-        System.arraycopy(whiteCastle, 0, castleArray, 0, 2);
-        System.arraycopy(blackCastle, 0, castleArray, 2, 2);
         for (int i = 0; i < 4; i++) {
-            if (castleArray[i]) {
+            if ((castlingRights & (1 << i)) != 0) {
                 switch (i) {
                     case 0: castling.append("K"); break;
                     case 1: castling.append("Q"); break;
@@ -288,243 +523,124 @@ public class GameLogic {
         if (castling.isEmpty()) { castling.append("-"); }
         String enPassant = "-";
 
-        // Halfmove clock and fullmove number (simple placeholders for now)
-        int halfmoveClock = 0;
-        int fullmoveNumber = moveNum / 2 + 1;
-
         fen.append(" ").append(activeColor)
                 .append(" ").append(castling)
                 .append(" ").append(enPassant)
-                .append(" ").append(halfmoveClock)
-                .append(" ").append(fullmoveNumber);
+                .append(" ").append(halfMoves)
+                .append(" ").append(fullMoves);
 
         return fen.toString();
     }
 
+    /*
     boolean checkBotMove() {
         boolean isWhiteTurn = moveNum % 2 == 0;
 
         // Method is called during current move, so need to check if opposite player is bot
         if (!isWhiteTurn && blackPlayer instanceof Bot_v2) {
-            while (true) {
+            //while (true) {
                 int[][] computerMove = ((Bot_v2) blackPlayer).calculateMove(this);
                 int from = computerMove[0][0] * 8 + computerMove[0][1];
                 int to = computerMove[1][0] * 8 + computerMove[1][1];
                 if (handler.attemptMove(from, to, getBitboardIndex(from), false)) { // false for black
-                    break;
+                    return true;
                 }
-            }
-            return true;
+            //}
         } else if (isWhiteTurn && whitePlayer instanceof Bot_v2) {
-            while (true) {
-                int[][] computerMove = ((Bot_v2) whitePlayer).calculateMove(this);
-                int from = computerMove[0][0] * 8 + computerMove[0][1];
-                int to = computerMove[1][0] * 8 + computerMove[1][1];
-                if (handler.attemptMove(from, to, getBitboardIndex(from), true)) { // true for white
-                    break;
-                }
+            int[][] computerMove = ((Bot_v2) whitePlayer).calculateMove(this);
+            int from = computerMove[0][0] * 8 + computerMove[0][1];
+            int to = computerMove[1][0] * 8 + computerMove[1][1];
+            if (handler.attemptMove(from, to, getBitboardIndex(from), true)) { // true for white
+                return true;
             }
-            return true;
         }
         return false;
-    }
-
+    }*/
 
     public String displayBoardColors() {
         StringBuilder output = new StringBuilder();
-        String piece = "";
         output.append("\nCurrent board:");
+        String piece;
 
-        for (int row = 7; row >= 0; row--) {
-            output.append("\n").append(row + 1 + " ");
+        for (int row = 0; row < 8; row++) {
+            output.append("\n").append(whiteToMove ? 8 - row : row + 1).append(" ");
             for (int col = 0; col < 8; col++) {
-                switch (getBitboardIndex(row * 8 + col)) {
-                    case 0:
-                        piece = "WP";
-                        break;
-                    case 1:
-                        piece = "WN";
-                        break;
-                    case 2:
-                        piece = "WB";
-                        break;
-                    case 3:
-                        piece = "WR";
-                        break;
-                    case 4:
-                        piece = "WQ";
-                        break;
-                    case 5:
-                        piece = "WK";
-                        break;
-                    case 6:
-                        piece = "BP";
-                        break;
-                    case 7:
-                        piece = "BN";
-                        break;
-                    case 8:
-                        piece = "BB";
-                        break;
-                    case 9:
-                        piece = "BR";
-                        break;
-                    case 10:
-                        piece = "BQ";
-                        break;
-                    case 11:
-                        piece = "BK";
-                        break;
-                    default:
-                        piece = "  ";
-                        break;
+                int squareIndex = (whiteToMove ? (7 - row) * 8 + col : row * 8 + col); // Flip row for correct orientation
+                switch (getBitboardIndex(squareIndex)) {
+                    case 0:  piece = "WP"; break;
+                    case 1:  piece = "WN"; break;
+                    case 2:  piece = "WB"; break;
+                    case 3:  piece = "WR"; break;
+                    case 4:  piece = "WQ"; break;
+                    case 5:  piece = "WK"; break;
+                    case 6:  piece = "BP"; break;
+                    case 7:  piece = "BN"; break;
+                    case 8:  piece = "BB"; break;
+                    case 9:  piece = "BR"; break;
+                    case 10: piece = "BQ"; break;
+                    case 11: piece = "BK"; break;
+                    default: piece = "  "; break;
                 }
                 output.append(piece).append(" ");
             }
         }
         output.append("\n  a  b  c  d  e  f  g  h");
-        int score = handler.calculateScore(); // Add score
-        if (score >= 0) {
-            output.append("\nAdvantage: +").append(String.valueOf(score));
-        } else {
-            output.append("\nAdvantage: ").append(String.valueOf(score));
-        }
-        if (moveNum % 2 == 0) {
-            output.append("\nWhite to move\n");
-        } else {
-            output.append("\nBlack to move\n");
-        }
+        int score = calculateScore();
+        output.append("\nAdvantage: ").append(score >= 0 ? "+" : "").append(score);
+        output.append(whiteToMove ? "\nWhite to move\n" : "\nBlack to move\n");
         return output.toString();
     }
 
-    public static boolean getBitAtIndex(long bitboard, int index) {
-        if (index < 0 || index >= 64) {
-            throw new IllegalArgumentException("Index out of range for a long (0-63)");
-        }
+    public int calculateScore() {
+        int score = 0;
 
-        long mask = 1L << index;
-        return (bitboard & mask) != 0;
-    }
+        // Calculate the score for white pieces
+        score += Long.bitCount(bitboards[0]); // White pawns
+        score += Long.bitCount(bitboards[1]) * 3; // White knights
+        score += Long.bitCount(bitboards[2]) * 3; // White bishops
+        score += Long.bitCount(bitboards[3]) * 5; // White rooks
+        score += Long.bitCount(bitboards[4]) * 9; // White queens
 
-    public static long setBit(long bitboard, int position, boolean setTrue) {
-        if (position < 0 || position > 63) {
-            throw new IllegalArgumentException("Position must be between 0 and 63");
-        }
-        if (setTrue) {
-            bitboard |= (1L << position);
-        } else {
-            bitboard &= ~(1L << position); // Clear the bit
-        } // Use bitwise OR to set the bit}
-        return bitboard;
-    }
+        // Calculate the score for black pieces (negative points)
+        score -= Long.bitCount(bitboards[6]); // Black pawns
+        score -= Long.bitCount(bitboards[7]) * 3; // Black knights
+        score -= Long.bitCount(bitboards[8]) * 3; // Black bishops
+        score -= Long.bitCount(bitboards[9]) * 5; // Black rooks
+        score -= Long.bitCount(bitboards[10]) * 9; // Black queens
 
-    public long setBitRange(long bitboard, int start, int end, boolean setTrue) {
-        // Given a bitboard, loop over every position in range and change it to 1 or 0 based on setTrue
-        for (int i = start; i <= end; i++) {
-            if (setTrue) {
-                bitboard |= (1L << i);
-            } else {
-                bitboard &= ~(1L << i);
-            }
-        }
-        return bitboard;
-    }
-
-    public int getBitboardIndexArr(int[] arrPosition) {
-        int position = arrPosition[0] * 8 + arrPosition[1];
-
-        return getBitboardIndex(position);
+        if (score > 15) {
+            score = 15;
+        } else if (score < -15) {
+            score = -15;
+        } // Cap score at 15
+        return score;
     }
 
     public int getBitboardIndex(int position) {
-        if (position < 0 || position > 63) {
-            return -1;
-        }
-        if (getBitAtIndex(WPieces, position)) {
-            return getWhitePieceIndex(position);
-        } else if (getBitAtIndex(BPieces, position)) {
-            return getBlackPieceIndex(position);
-        }
-        return -1;
-    }
-
-    private int getWhitePieceIndex(int position) {
-        for (int i = 0; i < 6; i++) { // First 6 indices are for white pieces
-            if (getBitAtIndex(bitboards[i], position)) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private int getBlackPieceIndex(int position) {
-        for (int i = 6; i < 12; i++) { // Next 6 indices are for black pieces
-            if (getBitAtIndex(bitboards[i], position)) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    public boolean getColor(int position) {
-        return ((0 <= getBitboardIndex(position)) && (getBitboardIndex(position) < 6)); // White if true
-    }
-
-    public void updatePieces(boolean isWhite) {
-        if (isWhite) {
-            WP = bitboards[0];
-            WN = bitboards[1];
-            WB = bitboards[2];
-            WR = bitboards[3];
-            WQ = bitboards[4];
-            WK = bitboards[5];
-            WPieces = WP | WN | WB | WR | WQ | WK;
-        } else {
-            BP = bitboards[6];
-            BN = bitboards[7];
-            BB = bitboards[8];
-            BR = bitboards[9];
-            BQ = bitboards[10];
-            BK = bitboards[11];
-            BPieces = BP | BN | BB | BR | BQ | BK;
-        }
-    }
-
-    public static ArrayList<Integer> getSetBitIndices(long bitboard) {
-        ArrayList<Integer> indices = new ArrayList<>();
-        for (int j = 0; j < 64; j++) {
-            if ((bitboard & (1L << j)) != 0) {
-                indices.add(j);
-            }
-        }
-        return indices;
-    }
-
-    private int matchBitboard(long bitboard) {
+        checkBounds(position);
         for (int i = 0; i < 12; i++) {
-            if (bitboards[i] == bitboard) {
+            if ((bitboards[i] & (1L << position)) != 0) {
                 return i;
             }
         }
         return -1;
     }
 
-    public static int getChessInt(String position, HashMap<Character, Integer> fileToIndex, HashMap<Character, Integer> rankToIndex) {
-        if (position.length() != 2) {
-            return -1;
-        }
-
-        char file = position.charAt(0);
-        char rank = position.charAt(1);
-
-        if (fileToIndex.containsKey(file) && rankToIndex.containsKey(rank)) {
-            return fileToIndex.get(file) + rankToIndex.get(rank);
-        } else {
-            return -1;
-        }
+    public boolean getPieceColor(int position) {
+        if ((bitboards[13] & (1L << position)) != 0) { return true; }
+        else if ((bitboards[14] & (1L << position)) != 0) { return false; }
+        throw new IllegalArgumentException("Empty square has no color");
     }
 
-    public static String getChessString(int position) { // Convert integer position to algebraic notation
+    public boolean getTurn() {
+        return whiteToMove;
+    }
+
+    public static String getMoveString(int from, int to) {
+        return getPositionString(from) + "/" + getPositionString(to);
+    }
+
+    public static String getPositionString(int position) { // Convert integer position to algebraic notation
         // Dictionary for the file (column)
         HashMap<Integer, Character> indexToFile = new HashMap<>();
         indexToFile.put(0, 'a');
@@ -543,9 +659,11 @@ public class GameLogic {
                 (rank + 1);
     }
 
-    public void setBitboard(int bitboardIndex, int intPos, boolean setTrue, boolean isWhite) {
-        bitboards[bitboardIndex] = setBit(getBitboard(bitboardIndex), intPos, setTrue);
-        updatePieces(isWhite); updatePieces(!isWhite);
+    List<Integer> getSetBits(long in) {
+        List<Integer> setBits = new ArrayList<>();
+        for (int i = 0; in != 0; i++, in >>>= 1)
+            if ((in & 1) != 0) setBits.add(i);
+        return setBits;
     }
 
     public long getBitboard(int board) {
@@ -553,11 +671,11 @@ public class GameLogic {
     }
 
     public long getWPieces() {
-        return WPieces;
+        return bitboards[12];
     }
 
     public long getBPieces() {
-        return BPieces;
+        return bitboards[13];
     }
 
     public long[] getBitboards() {
@@ -572,4 +690,46 @@ public class GameLogic {
     public static String toBinaryString(long value) {
         return String.format("%64s", Long.toBinaryString(value)).replace(' ', '0');
     }
+}
+
+class Move {
+    public int _to;
+    public int _from;
+    public int _piece;
+    public int _captured;
+    public int _promotion;
+    public boolean _isEnPassant;
+    public boolean _isCastling;
+    public boolean _isDoublePush;
+
+    public static final int FROM_MASK        = 0b000000_000000_000000_000000_000000111111;
+    public static final int TO_MASK          = 0b000000_000000_000000_0000111111000000;
+    public static final int PIECE_MASK       = 0b000000_000000_000000_1111000000000000;
+    public static final int CAPTURED_MASK    = 0b000000_000000_0011110000000000000000;
+    public static final int PROMOTION_MASK   = 0b000000_000000_1100000000000000000000;
+    public static final int EN_PASSANT_MASK  = 0b000000_0000010000000000000000000000;
+    public static final int CASTLING_MASK    = 0b000000_0000100000000000000000000000;
+    public static final int DOUBLE_PUSH_MASK = 0b000000_0001000000000000000000000000;
+
+
+    public Move(int from, int to, int piece, int captured, int promotion,
+                boolean enPassant, boolean castling, boolean doublePush) {
+        _to = to;
+        _from = from;
+        _piece = piece;
+        _captured = captured;
+        _promotion = promotion;
+        _isEnPassant = enPassant;
+        _isCastling = castling;
+        _isDoublePush = doublePush;
+    }
+
+    public static int getFrom(int move) { return (move & FROM_MASK); }
+    public static int getTo(int move) { return (move & TO_MASK) >>> 6; }
+    public static int getPiece(int move) { return (move & PIECE_MASK) >>> 12; }
+    public static int getCaptured(int move) { return (move & CAPTURED_MASK) >>> 16; }
+    public static int getPromotion(int move) { return (move & PROMOTION_MASK) >>> 20; }
+    public static boolean isEnPassant(int move) { return (move & EN_PASSANT_MASK) != 0; }
+    public static boolean isCastling(int move) { return (move & CASTLING_MASK) != 0; }
+    public static boolean isDoublePush(int move) { return (move & DOUBLE_PUSH_MASK) != 0; }
 }

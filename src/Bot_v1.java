@@ -12,7 +12,7 @@ public class Bot_v1 {
         this.logic = logic;
         this.isWhite = isWhite;
     }
-    public int[][] calculateMove(GameLogic logic) {
+    public int[][] calculateMove(GameLogic logic) {/*
         ArrayList<Integer> intPieces = GameLogic.getSetBitIndices(isWhite ? logic.getWPieces(): logic.getBPieces());
         ArrayList<Integer> intMoves = new ArrayList<>();
         System.out.println("[GENERATION] Bot generating move for " + (isWhite ? "white" : "black"));
@@ -53,5 +53,5 @@ public class Bot_v1 {
 
         int random = (int) (Math.random() * intMoves.size());
         return new int[][]{{position / 8, position % 8}, {intMoves.get(random) / 8, intMoves.get(random) % 8}};
-    }
+    */ return new int[][]{{-1,-1},{-1,-1}}; }
 }

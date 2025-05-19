@@ -11,56 +11,97 @@ public class Bot_v2 {
      */
     private final GameLogic logic;
     private final boolean isWhite;
+    private int evaluatedMoves = 0;
 
     public Bot_v2(GameLogic logic, boolean isWhite) {
         this.logic = logic;
         this.isWhite = isWhite;
     }
 
-    public int[][] calculateMove(GameLogic logic) {
-        minimax(logic.generateFEN(), 1, true);
+    public int[][] calculateMove(GameLogic logic) { /*
+        int depth = 3;
+        HashMap<Long, Long> moves = logic.handler.generatePlayerMoves(isWhite);
+        Set<Long> keys = moves.keySet();
 
-        return new int[][]{{-1,-1}, {-1,-1}};
+        int bestEval = Integer.MIN_VALUE;
+        int[] bestMove = {-1, -1};
+        String originalFEN = logic.generateFEN();
+
+        for (Long key : keys) {
+            int start = Long.numberOfTrailingZeros(key);
+            ArrayList<Integer> ends = GameLogic.getSetBitIndices(moves.get(key));
+            if (ends.isEmpty()) continue;
+
+            for (int end : ends) {
+                logic.loadFEN(originalFEN);
+                logic.handler.movePiece(MoveHandler.intToMove(start, end), isWhite);
+
+                int score = minimax(logic.generateFEN(), depth - 1, true);
+
+                if (score > bestEval) {
+                    bestEval = score;
+                    bestMove[0] = start;
+                    bestMove[1] = end;
+                }
+            }
+        }
+
+        logic.loadFEN(originalFEN); // Go back to original board
+
+        System.out.println("[BEST MOVE] "
+                + GameLogic.getChessString(bestMove[0]) + "/" + GameLogic.getChessString(bestMove[1])
+                + ", eval: " + bestEval);
+        System.out.println("[BEST MOVE] Evaluated " + evaluatedMoves + " moves");
+
+        return MoveHandler.intToMove(bestMove[0], bestMove[1]);
     }
 
     // If bot is playing as white, we are looking to maximize the score of white (so when generating white moves,
     // isMaximizing player is true)
     private int minimax(String originalFEN, int depth, boolean isMaximizingPlayer) {
-        System.out.println("Depth: " + depth + ", isMaximizingPlayer: " + isMaximizingPlayer);
+        if (!this.isWhite) { isMaximizingPlayer = !isMaximizingPlayer; }
+
+        if (depth == 0) {
+            int score = logic.handler.calculateScore();
+            System.out.println("[BOTTOM LAYER] Base case reached of score " + score);
+            return score;
+        }
+
+        System.out.println("[NEW LAYER] Depth: " + depth + ", isMaximizingPlayer: " + isMaximizingPlayer);
 
         HashMap<Long, Long> moves = logic.handler.generatePlayerMoves(isMaximizingPlayer);
         Set<Long> keys = moves.keySet();
 
         int bestEval = isMaximizingPlayer ? Integer.MIN_VALUE : Integer.MAX_VALUE;
 
-        for (Long key : keys) {
-            ArrayList<Integer> starts = GameLogic.getSetBitIndices(key);
+        for (Long key : keys) { // Each key is individual piece
+            int intStart = Long.numberOfTrailingZeros(key);
             ArrayList<Integer> ends = GameLogic.getSetBitIndices(moves.get(key));
-            if (starts.isEmpty() || ends.isEmpty()) continue;
+            if (ends.isEmpty()) continue;
 
-            int intStart = starts.get(0);
-            int intEnd = ends.get(0);
+            for (int intEnd : ends) { // Each end is every possible move that piece can make
+                logic.loadFEN(originalFEN);
 
-            logic.loadFEN(originalFEN);
-            logic.handler.movePiece(MoveHandler.intToMove(intStart, intEnd), isMaximizingPlayer);
-            System.out.println("[DEBUG] Moved: " + GameLogic.getChessString(intStart) + "/" + GameLogic.getChessString(intEnd));
+                if (logic.handler.inCheckMove(intStart, intEnd, logic.getColor(intStart))) {
+                    evaluatedMoves++;
+                    logic.handler.movePiece(MoveHandler.intToMove(intStart, intEnd), isMaximizingPlayer);
 
-            int eval;
-            if (depth == 0) {
-                int score = logic.handler.calculateScore();
-                System.out.println("[DEBUG] Base case reached, board score: " + score + "\n");
-                eval = score;
-            } else {
-                eval = minimax(logic.generateFEN(), depth - 1, !isMaximizingPlayer);
-            }
+                    if (!logic.handler.inCheck(logic.getColor(intEnd))) {
+                        System.out.println("[DEBUG] Moved: " + GameLogic.getChessString(intStart) + "/" + GameLogic.getChessString(intEnd));
+                        int score = minimax(logic.generateFEN(), depth - 1, !isMaximizingPlayer);
 
-            if (isMaximizingPlayer) {
-                bestEval = Math.max(bestEval, eval);
-            } else {
-                bestEval = Math.min(bestEval, eval);
+                        if (isMaximizingPlayer) {
+                            bestEval = Math.max(bestEval, score);
+                        } else {
+                            bestEval = Math.min(bestEval, score);
+                        }
+                    } else {
+                        System.out.println("[DEBUG] Invalid move generated, in check after move");
+                    }
+                }
             }
         }
 
         return bestEval;
-    }
+    */  return new int[][]{{-1,-1},{-1,-1}}; }
 }
